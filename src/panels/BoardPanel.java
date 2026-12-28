@@ -56,5 +56,9 @@ public abstract class BoardPanel extends JPanel {
 
     public abstract void hint();
 
+    void paintBoard(Graphics g) {
+        paintComponent(g);
+    }
+
     protected abstract boolean isSolved();
 }

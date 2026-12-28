@@ -23,7 +23,7 @@ public class MainPanel extends JPanel {
         JPanel topPanel = createTopPanel();
 
         // TOP PANEL -> TITLE
-        ImageIcon appIcon = new ImageIcon("src/resources/icons/gameImageIcon.png");
+        ImageIcon appIcon = components.Resources.icon("src/resources/icons/gameImageIcon.png");
         Image scaledIcon = appIcon.getImage().getScaledInstance(27, 27, Image.SCALE_SMOOTH);
 
         JLabel title = new JLabel("Brain Lab", new ImageIcon(scaledIcon), JLabel.CENTER);

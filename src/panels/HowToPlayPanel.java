@@ -3,45 +3,97 @@ package panels;
 import components.Button;
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.MouseEvent;
 import java.awt.geom.Ellipse2D;
-import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
-import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.function.Supplier;
 
 public class HowToPlayPanel extends JPanel {
 
-    private static final int DURATION_MS = 8000;
-    private static final int TICK_MS = 33;
+    private static final int TICK_MS = 16;
+    private static final int HUD_HEIGHT = 28;
+    private static final int STAGE_PAD = 14;
+
+    private static final String[] MAMBO_DEMO_MAP = {
+            "Cx. C S",
+            "       ",
+            "S . S .",
+            "       ",
+            ".=C . S",
+            "       ",
+            "S S C ."
+    };
+
+    private static final String[] ATOMS_DEMO_MAP = {
+            "3.2..",
+            ".....",
+            "2...2",
+            ".....",
+            "..2.3"
+    };
+
+    private static final String[] PIPES_DEMO_MAP = {
+            "S2 PC .. T4",
+            ".. P3 PA PD",
+            ".. .. .. P5",
+            ".. .. .. T1"
+    };
+
+    private static final int[][] PIPES_DEMO_START = {
+            {2, 3, 0, 4},
+            {0, 9, 5, 7},
+            {0, 0, 0, 10},
+            {0, 0, 0, 1}
+    };
 
     private final String gameName;
     private final Runnable onComplete;
-    private final JLabel statusLabel = new JLabel("Watch the video to unlock OK", JLabel.CENTER);
-    private final Button okButton = new Button("OK (8s)", 24);
+    private final Button okButton = new Button("OK", 24);
     private final VideoCanvas videoCanvas = new VideoCanvas();
     private final Timer videoTimer = new Timer(TICK_MS, e -> onTick());
+
+    private BoardPanel demoBoard;
+    private List<Step> steps = new ArrayList<>();
+    private int totalDurationMs = 7000;
     private int elapsedMs;
+    private int stepIndex;
+    private int stepElapsedMs;
+    private boolean stepStarted;
+    private boolean stepActionFired;
+    private boolean stepReleased;
     private boolean unlocked;
+
+    private double cursorX = 80;
+    private double cursorY = 80;
+    private double moveStartX;
+    private double moveStartY;
+    private double moveEndX;
+    private double moveEndY;
+    private boolean cursorPressed;
+    private int pressedButton = MouseEvent.BUTTON1;
+    private final List<ClickRipple> ripples = new ArrayList<>();
 
     public HowToPlayPanel(String gameName, Runnable onComplete) {
         this.gameName = gameName;
         this.onComplete = onComplete;
         init();
+        resetPlayback();
     }
 
     private void init() {
         setLayout(new BorderLayout(0, 12));
         setOpaque(false);
-        setBorder(BorderFactory.createEmptyBorder(4, 30, 4, 30));
+        setBorder(BorderFactory.createEmptyBorder(2, 24, 2, 24));
 
-        statusLabel.setFont(new Font("Comic Sans MS", Font.BOLD, 18));
-        statusLabel.setForeground(new Color(140, 146, 165));
-
-        JPanel southPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 4));
+        JPanel southPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 2));
         southPanel.setOpaque(false);
 
-        okButton.setPreferredSize(new Dimension(200, 52));
-        okButton.setBg(new Color(52, 58, 72));
+        okButton.setPreferredSize(new Dimension(180, 48));
+        okButton.setBg(new Color(44, 50, 64));
         okButton.setEnabled(false);
         okButton.addActionListener(e -> {
             if (!unlocked) return;
@@ -50,19 +102,16 @@ public class HowToPlayPanel extends JPanel {
         });
         southPanel.add(okButton);
 
-        add(statusLabel, BorderLayout.NORTH);
         add(videoCanvas, BorderLayout.CENTER);
         add(southPanel, BorderLayout.SOUTH);
     }
 
     public void start() {
-        elapsedMs = 0;
         unlocked = false;
         okButton.setEnabled(false);
-        okButton.setBg(new Color(52, 58, 72));
-        okButton.setText("OK (" + (DURATION_MS / 1000) + "s)");
-        statusLabel.setText("Watch the video to unlock OK");
-        statusLabel.setForeground(new Color(140, 146, 165));
+        okButton.setBg(new Color(44, 50, 64));
+        okButton.setText("OK");
+        resetPlayback();
         videoTimer.restart();
         repaint();
     }
@@ -75,28 +124,343 @@ public class HowToPlayPanel extends JPanel {
         return unlocked;
     }
 
-    // PACKAGE-TESTABLE ADVANCE FOR ANIMATION LOOPING
+    public int getDurationMs() {
+        return totalDurationMs;
+    }
+
+    // PACKAGE-TESTABLE STEPPING
     void advance(int deltaMs) {
-        elapsedMs += deltaMs;
-        if (elapsedMs >= DURATION_MS) {
-            if (!unlocked) {
-                unlocked = true;
-                okButton.setEnabled(true);
-                okButton.setBg(new Color(67, 160, 71));
-                okButton.setText("OK");
-                statusLabel.setText("Video completed! Press OK to start (looping)");
-                statusLabel.setForeground(new Color(67, 160, 71));
-            }
-            elapsedMs %= DURATION_MS;
-        } else if (!unlocked) {
-            int rem = (DURATION_MS - elapsedMs + 999) / 1000;
-            okButton.setText("OK (" + rem + "s)");
+        int remaining = Math.max(0, deltaMs);
+        while (remaining > 0) {
+            int dt = Math.min(remaining, TICK_MS);
+            stepSimulation(dt);
+            remaining -= dt;
         }
         videoCanvas.repaint();
     }
 
     private void onTick() {
-        advance(TICK_MS);
+        stepSimulation(TICK_MS);
+        videoCanvas.repaint();
+    }
+
+    private void resetPlayback() {
+        syncBoardBounds();
+        demoBoard = createDemoBoard();
+        syncBoardBounds();
+        steps = buildSteps();
+
+        totalDurationMs = 0;
+        for (Step s : steps) {
+            totalDurationMs += s.durationMs;
+        }
+        elapsedMs = 0;
+        stepIndex = 0;
+        stepElapsedMs = 0;
+        stepStarted = false;
+        stepActionFired = false;
+        stepReleased = false;
+        cursorPressed = false;
+        ripples.clear();
+
+        Point start = initialCursorPos();
+        cursorX = start.x;
+        cursorY = start.y;
+    }
+
+    private BoardPanel createDemoBoard() {
+        BoardPanel board;
+        if ("mambo".equals(gameName)) {
+            board = new MamboBoard(MAMBO_DEMO_MAP, () -> {});
+        } else if ("atoms".equals(gameName)) {
+            board = new AtomsBoard(ATOMS_DEMO_MAP, () -> {});
+        } else {
+            board = new PipesBoard(PIPES_DEMO_MAP, PIPES_DEMO_START, () -> {});
+        }
+        board.setDoubleBuffered(false);
+        return board;
+    }
+
+    private void syncBoardBounds() {
+        int w = videoCanvas.getWidth();
+        int h = videoCanvas.getHeight();
+        int stageW = (w > 80) ? (w - STAGE_PAD * 2) : 640;
+        int stageH = (h > 80) ? (h - STAGE_PAD * 2 - HUD_HEIGHT) : 390;
+        if (demoBoard != null && (demoBoard.getWidth() != stageW || demoBoard.getHeight() != stageH)) {
+            demoBoard.setBounds(0, 0, stageW, stageH);
+            if (stepIndex == 0 && !stepActionFired) {
+                Point start = initialCursorPos();
+                cursorX = start.x;
+                cursorY = start.y;
+            }
+        }
+    }
+
+    private Point initialCursorPos() {
+        int w = demoBoard.getWidth();
+        int h = demoBoard.getHeight();
+        if ("mambo".equals(gameName)) {
+            return new Point(w / 2 - 140, h / 2 + 120);
+        }
+        if ("atoms".equals(gameName)) {
+            return new Point(w / 2 - 150, h / 2 + 95);
+        }
+        return new Point(w / 2 - 145, h / 2 - 110);
+    }
+
+    private List<Step> buildSteps() {
+        List<Step> list = new ArrayList<>();
+        if ("mambo".equals(gameName)) {
+            MamboBoard mb = (MamboBoard) demoBoard;
+            list.add(Step.waitStep(750));
+            // (0,1) next to Cx. -> 1st click places Circle (red 'x' error), 2nd click fixes to Square
+            list.add(Step.move(() -> mb.cellCenter(0, 1), 460, 0.17, 3, -2));
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 1100));
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 600));
+            // (2,0) next to .=C -> 1 click places Circle
+            list.add(Step.move(() -> mb.cellCenter(2, 0), 500, -0.19, -3, 2));
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 650));
+            // (2,2) -> 1st click places 3rd Circle in a row (red 3-in-a-row error), 2nd click fixes to Square
+            list.add(Step.move(() -> mb.cellCenter(2, 2), 450, 0.15, 2, 3));
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 1150));
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 600));
+            // (1,1), (1,3), (3,3) -> finish the board
+            list.add(Step.move(() -> mb.cellCenter(1, 1), 430, -0.16, -2, -3));
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 520));
+            list.add(Step.move(() -> mb.cellCenter(1, 3), 450, 0.14, 3, -2));
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 520));
+            list.add(Step.move(() -> mb.cellCenter(3, 3), 440, -0.16, -2, 2));
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 2200));
+        } else if ("atoms".equals(gameName)) {
+            AtomsBoard ab = (AtomsBoard) demoBoard;
+            list.add(Step.waitStep(750));
+            // Drag 0 -> 1 (single bond)
+            list.add(Step.move(() -> ab.atomCenter(0), 460, 0.15, -2, 2));
+            list.add(Step.drag(() -> ab.atomCenter(1), 480, -0.13, 90, 100, 550));
+            // Click 1 -> click 0 (shows yellow selection ring + double bond, atom 1 turns green)
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 420));
+            list.add(Step.move(() -> ab.atomCenter(0), 430, 0.18, 2, -2));
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 650));
+            // Drag 0 -> 2 (atom 0 turns green)
+            list.add(Step.drag(() -> ab.atomCenter(2), 460, -0.15, 80, 90, 580));
+            // Drag 2 -> 3 (atom 2 turns green)
+            list.add(Step.drag(() -> ab.atomCenter(3), 540, 0.13, 80, 90, 650));
+            // Try dragging 1 -> 4 across 2-3 (blocked crossing!)
+            list.add(Step.move(() -> ab.atomCenter(1), 480, -0.19, 1, 2));
+            list.add(Step.drag(() -> ab.atomCenter(4), 560, 0.11, 90, 160, 850));
+            // Drag 3 -> 5 (atom 3 turns green)
+            list.add(Step.move(() -> ab.atomCenter(3), 470, 0.16, -2, -1));
+            list.add(Step.drag(() -> ab.atomCenter(5), 460, -0.14, 80, 90, 550));
+            // Double bond 5 -> 4 -> 5 (solves board!)
+            list.add(Step.drag(() -> ab.atomCenter(4), 450, 0.15, 80, 90, 480));
+            list.add(Step.drag(() -> ab.atomCenter(5), 450, -0.15, 80, 90, 2200));
+        } else {
+            PipesBoard pb = (PipesBoard) demoBoard;
+            list.add(Step.waitStep(750));
+            // (0,1): 2 left clicks (3 -> 6 -> 12), water enters
+            list.add(Step.move(() -> pb.cellCenter(0, 1), 460, 0.16, 2, -2));
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 460));
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 700));
+            // (1,1): 1 left click (9 -> 3), water flows
+            list.add(Step.move(() -> pb.cellCenter(1, 1), 420, -0.18, -3, 2));
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 700));
+            // (1,2): 1 left click (5 -> 10), water flows
+            list.add(Step.move(() -> pb.cellCenter(1, 2), 410, 0.16, 2, 2));
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 700));
+            // (1,3): 2 left clicks (7 -> 14 -> 13), water enters T-junction then fills top target flask!
+            list.add(Step.move(() -> pb.cellCenter(1, 3), 430, -0.16, -2, -2));
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 550));
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 780));
+            // (2,3): 1 left click (10 -> 5), water fills bottom target flask & solves!
+            list.add(Step.move(() -> pb.cellCenter(2, 3), 420, 0.17, 2, 1));
+            list.add(Step.click(MouseEvent.BUTTON1, 85, 2200));
+        }
+        return list;
+    }
+
+    private void stepSimulation(int dt) {
+        syncBoardBounds();
+        updateRipples(dt);
+
+        if (steps.isEmpty()) return;
+
+        elapsedMs += dt;
+        stepElapsedMs += dt;
+
+        while (stepIndex < steps.size()) {
+            Step step = steps.get(stepIndex);
+            if (!stepStarted) {
+                beginStep(step);
+            }
+            updateStep(step);
+
+            if (stepElapsedMs >= step.durationMs) {
+                finishStep(step);
+                int overflow = stepElapsedMs - step.durationMs;
+                stepIndex++;
+                stepElapsedMs = overflow;
+                stepStarted = false;
+                stepActionFired = false;
+                stepReleased = false;
+            } else {
+                break;
+            }
+        }
+
+        if (stepIndex >= steps.size() || elapsedMs >= totalDurationMs) {
+            if (!unlocked) {
+                unlocked = true;
+                okButton.setEnabled(true);
+                okButton.setBg(new Color(67, 160, 71));
+            }
+            resetPlayback();
+        }
+    }
+
+    private void beginStep(Step step) {
+        stepStarted = true;
+        stepActionFired = false;
+        stepReleased = false;
+        if (step.type == StepType.MOVE || step.type == StepType.DRAG) {
+            moveStartX = cursorX;
+            moveStartY = cursorY;
+            Point target = step.target.get();
+            moveEndX = target.x + step.offsetX;
+            moveEndY = target.y + step.offsetY;
+        }
+    }
+
+    private void updateStep(Step step) {
+        if (step.type == StepType.MOVE) {
+            double u = Math.min(1.0, (double) stepElapsedMs / step.durationMs);
+            evaluateHumanCurve(u, step.curveSign);
+        } else if (step.type == StepType.CLICK) {
+            if (!stepActionFired) {
+                stepActionFired = true;
+                cursorPressed = true;
+                pressedButton = step.button;
+                spawnRipple(cursorX, cursorY, step.button);
+                dispatchMouse(MouseEvent.MOUSE_PRESSED, step.button);
+            }
+            if (!stepReleased && stepElapsedMs >= step.holdMs) {
+                stepReleased = true;
+                cursorPressed = false;
+                dispatchMouse(MouseEvent.MOUSE_RELEASED, step.button);
+            }
+        } else if (step.type == StepType.DRAG) {
+            if (!stepActionFired) {
+                stepActionFired = true;
+                cursorPressed = true;
+                pressedButton = MouseEvent.BUTTON1;
+                spawnRipple(cursorX, cursorY, MouseEvent.BUTTON1);
+                dispatchMouse(MouseEvent.MOUSE_PRESSED, MouseEvent.BUTTON1);
+            }
+            int moveStart = step.holdMs;
+            int moveEnd = step.holdMs + step.moveMs;
+            if (stepElapsedMs >= moveStart && !stepReleased) {
+                double u = Math.min(1.0, (double) (stepElapsedMs - moveStart) / Math.max(1, step.moveMs));
+                evaluateHumanCurve(u, step.curveSign);
+                dispatchMouse(MouseEvent.MOUSE_DRAGGED, MouseEvent.BUTTON1);
+            }
+            if (!stepReleased && stepElapsedMs >= moveEnd + step.releaseDelayMs) {
+                stepReleased = true;
+                cursorPressed = false;
+                spawnRipple(cursorX, cursorY, MouseEvent.BUTTON1);
+                dispatchMouse(MouseEvent.MOUSE_RELEASED, MouseEvent.BUTTON1);
+            }
+        }
+    }
+
+    private void finishStep(Step step) {
+        if (step.type == StepType.MOVE) {
+            cursorX = moveEndX;
+            cursorY = moveEndY;
+        } else if (step.type == StepType.CLICK && !stepReleased) {
+            stepReleased = true;
+            cursorPressed = false;
+            dispatchMouse(MouseEvent.MOUSE_RELEASED, step.button);
+        } else if (step.type == StepType.DRAG && !stepReleased) {
+            cursorX = moveEndX;
+            cursorY = moveEndY;
+            dispatchMouse(MouseEvent.MOUSE_DRAGGED, MouseEvent.BUTTON1);
+            stepReleased = true;
+            cursorPressed = false;
+            spawnRipple(cursorX, cursorY, MouseEvent.BUTTON1);
+            dispatchMouse(MouseEvent.MOUSE_RELEASED, MouseEvent.BUTTON1);
+        }
+    }
+
+    // HUMAN-LIKE CURVED TRAJECTORY: MINIMUM-JERK EASING + ASYMMETRIC WRIST ARC + SUBTLE OVERSHOOT
+    private void evaluateHumanCurve(double u, double curveSign) {
+        double s = u * u * u * (10.0 - 15.0 * u + 6.0 * u * u);
+
+        double dx = moveEndX - moveStartX;
+        double dy = moveEndY - moveStartY;
+        double dist = Math.hypot(dx, dy);
+        if (dist < 1.0) {
+            cursorX = moveEndX;
+            cursorY = moveEndY;
+            return;
+        }
+
+        double nx = -dy / dist;
+        double ny = dx / dist;
+        double arc = Math.max(-36.0, Math.min(36.0, dist * curveSign));
+        double ctrlX = moveStartX + dx * 0.56 + nx * arc;
+        double ctrlY = moveStartY + dy * 0.56 + ny * arc;
+
+        double inv = 1.0 - s;
+        double bx = inv * inv * moveStartX + 2.0 * inv * s * ctrlX + s * s * moveEndX;
+        double by = inv * inv * moveStartY + 2.0 * inv * s * ctrlY + s * s * moveEndY;
+
+        // TINY WRIST OVERSHOOT ON LONGER SWEEPS THAT SETTLES SMOOTHLY AT u = 1
+        if (dist > 85.0) {
+            double overshoot = Math.sin(u * Math.PI) * u * u * (1.0 - u) * Math.min(10.0, dist * 0.045);
+            bx += (dx / dist) * overshoot;
+            by += (dy / dist) * overshoot;
+        }
+
+        cursorX = bx;
+        cursorY = by;
+    }
+
+    private void dispatchMouse(int eventId, int button) {
+        if (demoBoard == null) return;
+        int modifiers = 0;
+        if (eventId == MouseEvent.MOUSE_PRESSED || eventId == MouseEvent.MOUSE_DRAGGED) {
+            modifiers = (button == MouseEvent.BUTTON3)
+                    ? MouseEvent.BUTTON3_DOWN_MASK
+                    : MouseEvent.BUTTON1_DOWN_MASK;
+        }
+        int btn = (eventId == MouseEvent.MOUSE_DRAGGED) ? MouseEvent.NOBUTTON : button;
+        int clickCount = (eventId == MouseEvent.MOUSE_DRAGGED) ? 0 : 1;
+        MouseEvent ev = new MouseEvent(
+                demoBoard,
+                eventId,
+                System.currentTimeMillis(),
+                modifiers,
+                (int) Math.round(cursorX),
+                (int) Math.round(cursorY),
+                clickCount,
+                false,
+                btn
+        );
+        demoBoard.dispatchEvent(ev);
+    }
+
+    private void spawnRipple(double x, double y, int button) {
+        ripples.add(new ClickRipple(x, y, button == MouseEvent.BUTTON3));
+    }
+
+    private void updateRipples(int dt) {
+        Iterator<ClickRipple> it = ripples.iterator();
+        while (it.hasNext()) {
+            ClickRipple r = it.next();
+            r.ageMs += dt;
+            if (r.ageMs >= ClickRipple.LIFETIME_MS) {
+                it.remove();
+            }
+        }
     }
 
     private class VideoCanvas extends JComponent {
@@ -113,348 +477,195 @@ public class HowToPlayPanel extends JPanel {
                 return;
             }
 
-            // VIDEO PLAYER FRAME
+            syncBoardBounds();
+
+            // CLEAN DARK FRAME MATCHING THE APP THEME
             g.setColor(new Color(37, 44, 58));
-            g.fill(new RoundRectangle2D.Double(0, 0, w, h, 22, 22));
-            g.setColor(new Color(18, 20, 26));
-            g.fill(new RoundRectangle2D.Double(6, 6, w - 12, h - 12, 18, 18));
+            g.fill(new RoundRectangle2D.Double(0, 0, w, h, 20, 20));
+            g.setColor(new Color(23, 26, 33));
+            g.fill(new RoundRectangle2D.Double(4, 4, w - 8, h - 8, 17, 17));
 
-            double t = (double) elapsedMs / DURATION_MS; // 0.0 -> 1.0
-            int hudH = 44;
-            int stageH = Math.max(40, h - hudH - 18);
-
-            if ("mambo".equals(gameName)) {
-                drawMamboDemo(g, 16, 14, w - 32, stageH, t);
-            } else if ("atoms".equals(gameName)) {
-                drawAtomsDemo(g, 16, 14, w - 32, stageH, t);
-            } else {
-                drawPipesDemo(g, 16, 14, w - 32, stageH, t);
+            // REAL GAME BOARD RENDERED 1:1 DIRECTLY (AVOIDS SHARED DOUBLE-BUFFER GHOSTING / WHITE BG)
+            int sx = STAGE_PAD;
+            int sy = STAGE_PAD;
+            if (demoBoard != null) {
+                Graphics2D bg = (Graphics2D) g.create(sx, sy, demoBoard.getWidth(), demoBoard.getHeight());
+                demoBoard.paintBoard(bg);
+                bg.dispose();
             }
 
-            // PROGRESS BAR HUD
-            int barX = 24;
-            int barY = h - 32;
-            int barW = w - 48;
-            g.setColor(new Color(45, 52, 68));
-            g.fill(new RoundRectangle2D.Double(barX, barY, barW, 8, 8, 8));
+            // CLICK RIPPLES OVER BOARD
+            for (ClickRipple ripple : ripples) {
+                drawRipple(g, sx + ripple.x, sy + ripple.y, ripple);
+            }
+
+            // HUMAN CURSOR
+            drawCursor(g, sx + cursorX, sy + cursorY);
+
+            // MINIMAL SEEK BAR AT BOTTOM OF PLAYER
+            int barX = 22;
+            int barY = h - 18;
+            int timeWidth = 92;
+            int barW = Math.max(40, w - barX * 2 - timeWidth);
+            double progress = Math.min(1.0, (double) elapsedMs / Math.max(1, totalDurationMs));
+
+            g.setColor(new Color(37, 44, 58));
+            g.fill(new RoundRectangle2D.Double(barX, barY, barW, 6, 6, 6));
             g.setColor(unlocked ? new Color(67, 160, 71) : new Color(108, 140, 255));
-            g.fill(new RoundRectangle2D.Double(barX, barY, Math.max(8, barW * t), 8, 8, 8));
+            g.fill(new RoundRectangle2D.Double(barX, barY, Math.max(6, barW * progress), 6, 6, 6));
 
-            g.setFont(new Font("Comic Sans MS", Font.BOLD, 13));
-            g.setColor(new Color(180, 186, 205));
-            String timeStr = String.format("00:%02d / 00:%02d", elapsedMs / 1000, DURATION_MS / 1000);
-            g.drawString(timeStr, barX, barY + 23);
-
-            String loopText = unlocked ? "Looping  |  Ready" : "Playing tutorial...";
+            g.setFont(new Font("Comic Sans MS", Font.BOLD, 12));
+            g.setColor(new Color(140, 146, 165));
+            String ts = String.format("00:%02d / 00:%02d", elapsedMs / 1000, (totalDurationMs + 500) / 1000);
             FontMetrics fm = g.getFontMetrics();
-            g.drawString(loopText, barX + barW - fm.stringWidth(loopText), barY + 23);
+            g.drawString(ts, w - barX - fm.stringWidth(ts), barY + 7);
 
             g.dispose();
         }
     }
 
-    private void drawMamboDemo(Graphics2D g, int x, int y, int w, int h, double t) {
-        int captionH = 42;
-        int cs = Math.max(24, Math.min(72, Math.min(w - 40, h - captionH - 20) / 4));
-        int ox = x + (w - cs * 4) / 2;
-        int oy = y + (h - captionH - cs * 4) / 2;
+    private void drawRipple(Graphics2D g, double x, double y, ClickRipple ripple) {
+        double p = Math.min(1.0, (double) ripple.ageMs / ClickRipple.LIFETIME_MS);
+        double eased = 1.0 - Math.pow(1.0 - p, 3);
+        double radius = 6.0 + 24.0 * eased;
+        int alpha = (int) (235 * (1.0 - p));
 
-        // SOLUTION: C S C S / S C S C / C C S S / S S C C
-        int[][] board = new int[4][4];
-        boolean[][] locked = new boolean[4][4];
-        board[0][0] = 1; locked[0][0] = true;
-        board[1][2] = 2; locked[1][2] = true;
-        board[2][1] = 1; locked[2][1] = true;
-        board[3][3] = 1; locked[3][3] = true;
+        Color ringColor = ripple.rightClick
+                ? new Color(255, 214, 102, Math.max(0, alpha))
+                : new Color(215, 228, 255, Math.max(0, alpha));
 
-        // STEPWISE REVEAL
-        String caption = "1. Fill each row & column with 2 circles and 2 squares";
-        Point cursor = new Point(ox + cs / 2, oy + cs / 2);
-        boolean errorCell = false;
-        boolean solved = false;
+        g.setStroke(new BasicStroke(2.8f));
+        g.setColor(ringColor);
+        g.draw(new Ellipse2D.Double(x - radius, y - radius, radius * 2, radius * 2));
 
-        if (t >= 0.10) {
-            board[0][1] = 2; // = or x example
-            cursor = lerpPoint(ox + cs / 2, oy + cs / 2, ox + cs + cs / 2, oy + cs / 2, (t - 0.10) / 0.12);
-        }
-        if (t >= 0.22) {
-            board[2][0] = 1; // '=' with (2,1)
-            caption = "2. '=' means same shape, 'x' means different shape";
-            cursor = lerpPoint(ox + cs + cs / 2, oy + cs / 2, ox + cs / 2, oy + 2 * cs + cs / 2, (t - 0.22) / 0.14);
-        }
-        if (t >= 0.36 && t < 0.52) {
-            board[2][2] = 1; // 3 circles in a row -> error!
-            errorCell = true;
-            caption = "3. Never place 3 identical shapes in a row!";
-            cursor = new Point(ox + 2 * cs + cs / 2, oy + 2 * cs + cs / 2);
-        } else if (t >= 0.52) {
-            board[2][2] = 2; // corrected to square
-            caption = "4. Right-click or click again to fix, then complete!";
-            cursor = new Point(ox + 2 * cs + cs / 2, oy + 2 * cs + cs / 2);
-        }
-        if (t >= 0.62) { board[0][2] = 1; board[0][3] = 2; board[1][0] = 2; board[1][1] = 1; board[1][3] = 1; }
-        if (t >= 0.75) {
-            board[2][3] = 2; board[3][0] = 2; board[3][1] = 2; board[3][2] = 1;
-            solved = true;
-            caption = "Solved! All rows & columns balanced.";
-            cursor = new Point(ox + 3 * cs + cs / 2, oy + 2 * cs + cs / 2);
+        // SUBTLE INNER FLASH AT MOMENT OF PRESS
+        if (p < 0.40) {
+            int dotAlpha = (int) (175 * (1.0 - p / 0.40));
+            g.setColor(ripple.rightClick
+                    ? new Color(255, 214, 102, Math.max(0, dotAlpha))
+                    : new Color(241, 243, 248, Math.max(0, dotAlpha)));
+            g.fill(new Ellipse2D.Double(x - 6, y - 6, 12, 12));
         }
 
-        // BOARD FRAME
-        g.setColor(solved ? new Color(67, 160, 71) : new Color(37, 44, 58));
-        g.fill(new RoundRectangle2D.Double(ox - 8, oy - 8, cs * 4 + 16, cs * 4 + 16, 16, 16));
-
-        for (int r = 0; r < 4; r++) {
-            for (int c = 0; c < 4; c++) {
-                int cx = ox + c * cs;
-                int cy = oy + r * cs;
-                g.setColor(locked[r][c] ? new Color(52, 60, 78) : new Color(30, 35, 46));
-                g.fill(new RoundRectangle2D.Double(cx + 3, cy + 3, cs - 6, cs - 6, 10, 10));
-                if (errorCell && r == 2 && c <= 2) {
-                    g.setColor(new Color(211, 107, 107, 130));
-                    g.fill(new RoundRectangle2D.Double(cx + 3, cy + 3, cs - 6, cs - 6, 10, 10));
-                }
-                int v = board[r][c];
-                if (v != 0) {
-                    int pad = cs / 5;
-                    int s = cs - pad * 2;
-                    g.setStroke(new BasicStroke(2f));
-                    if (v == 1) {
-                        Ellipse2D circle = new Ellipse2D.Double(cx + pad, cy + pad, s, s);
-                        g.setColor(new Color(108, 140, 255));
-                        g.fill(circle);
-                        g.setColor(Color.BLACK);
-                        g.draw(circle);
-                    } else {
-                        Rectangle2D sq = new Rectangle2D.Double(cx + pad + 2, cy + pad + 2, s - 4, s - 4);
-                        g.setColor(new Color(67, 160, 71));
-                        g.fill(sq);
-                        g.setColor(Color.BLACK);
-                        g.draw(sq);
-                    }
-                }
-            }
-        }
-
-        // SAMPLE SIGNS: '=' between (2,0)-(2,1), 'x' between (0,0)-(0,1)
-        drawMiniSign(g, 'x', ox + cs, oy + cs / 2, cs, false);
-        drawMiniSign(g, '=', ox + cs, oy + 2 * cs + cs / 2, cs, false);
-
-        drawCursor(g, cursor.x, cursor.y, t);
-        drawCaption(g, caption, x + w / 2, y + h - 14);
-    }
-
-    private void drawAtomsDemo(Graphics2D g, int x, int y, int w, int h, double t) {
-        int captionH = 42;
-        int cs = Math.max(24, Math.min(76, Math.min(w - 40, h - captionH - 20) / 4));
-        int ox = x + (w - cs * 4) / 2;
-        int oy = y + (h - captionH - cs * 4) / 2;
-
-        // 4 atoms: (0,0)=2, (0,2)=3, (2,2)=2, (2,0)=1
-        Point[] pts = {
-                new Point(ox + cs / 2, oy + cs / 2),
-                new Point(ox + 2 * cs + cs / 2, oy + cs / 2),
-                new Point(ox + 2 * cs + cs / 2, oy + 2 * cs + cs / 2),
-                new Point(ox + cs / 2, oy + 2 * cs + cs / 2)
-        };
-        int[] nums = {2, 3, 2, 1};
-        int b01 = (t >= 0.30) ? 2 : (t >= 0.14 ? 1 : 0);
-        int b12 = (t >= 0.54) ? 1 : 0;
-        int b23 = (t >= 0.72) ? 1 : 0;
-        boolean solved = t >= 0.72;
-
-        g.setColor(solved ? new Color(67, 160, 71) : new Color(37, 44, 58));
-        g.fill(new RoundRectangle2D.Double(ox - 8, oy - 8, cs * 4 + 16, cs * 4 + 16, 16, 16));
-        g.setColor(new Color(30, 35, 46));
-        g.fill(new RoundRectangle2D.Double(ox - 2, oy - 2, cs * 4 + 4, cs * 4 + 4, 14, 14));
-
-        // DOTS
-        g.setColor(new Color(60, 68, 86));
-        for (int r = 0; r < 4; r++) {
-            for (int c = 0; c < 4; c++) {
-                g.fill(new Ellipse2D.Double(ox + c * cs + cs / 2.0 - 2, oy + r * cs + cs / 2.0 - 2, 4, 4));
-            }
-        }
-
-        // BONDS
-        g.setStroke(new BasicStroke(4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g.setColor(new Color(241, 243, 248));
-        if (b01 == 1) {
-            g.draw(new Line2D.Double(pts[0], pts[1]));
-        } else if (b01 == 2) {
-            g.draw(new Line2D.Double(pts[0].x, pts[0].y - 5, pts[1].x, pts[1].y - 5));
-            g.draw(new Line2D.Double(pts[0].x, pts[0].y + 5, pts[1].x, pts[1].y + 5));
-        }
-        if (b12 == 1) g.draw(new Line2D.Double(pts[1], pts[2]));
-        if (b23 == 1) g.draw(new Line2D.Double(pts[2], pts[3]));
-
-        int[] deg = {b01, b01 + b12, b12 + b23, b23};
-        double rad = cs * 0.36;
-        g.setFont(new Font("Comic Sans MS", Font.BOLD, Math.max(12, (int) (cs * 0.4))));
-        FontMetrics fm = g.getFontMetrics();
-        for (int i = 0; i < 4; i++) {
-            g.setColor(deg[i] == nums[i] ? new Color(67, 160, 71) : new Color(108, 140, 255));
-            Ellipse2D atom = new Ellipse2D.Double(pts[i].x - rad, pts[i].y - rad, rad * 2, rad * 2);
-            g.fill(atom);
-            g.setStroke(new BasicStroke(2f));
-            g.setColor(Color.BLACK);
-            g.draw(atom);
-            String s = String.valueOf(nums[i]);
-            g.drawString(s, pts[i].x - fm.stringWidth(s) / 2, pts[i].y + (fm.getAscent() - fm.getDescent()) / 2);
-        }
-
-        Point cursor;
-        String caption;
-        if (t < 0.30) {
-            cursor = lerpPoint(pts[0].x, pts[0].y, pts[1].x, pts[1].y, t / 0.30);
-            caption = "1. Click or drag between atoms to add 1 or 2 bonds";
-        } else if (t < 0.54) {
-            cursor = lerpPoint(pts[1].x, pts[1].y, pts[2].x, pts[2].y, (t - 0.30) / 0.24);
-            caption = "2. Match each atom's number (turns green when full)";
-        } else if (t < 0.72) {
-            cursor = lerpPoint(pts[2].x, pts[2].y, pts[3].x, pts[3].y, (t - 0.54) / 0.18);
-            caption = "3. Bonds cannot cross; connect all atoms into 1 network";
-        } else {
-            cursor = pts[3];
-            caption = "Solved! Every atom matches and all are connected.";
-        }
-
-        drawCursor(g, cursor.x, cursor.y, t);
-        drawCaption(g, caption, x + w / 2, y + h - 14);
-    }
-
-    private void drawPipesDemo(Graphics2D g, int x, int y, int w, int h, double t) {
-        int captionH = 42;
-        int cs = Math.max(24, Math.min(82, Math.min(w - 40, h - captionH - 20) / 3));
-        int ox = x + (w - cs * 3) / 2;
-        int oy = y + (h - captionH - cs * 3) / 2;
-
-        // 3x3: S(0,0)=R(2), P(0,1)=L+D(12), P(1,1)=U+D(5), P(2,1)=U+R(3), T(2,2)=L(8)
-        int m01 = (t >= 0.25) ? 12 : 6;
-        int m11 = (t >= 0.50) ? 5 : 10;
-        int m21 = (t >= 0.72) ? 3 : 6;
-        boolean f01 = (m01 == 12);
-        boolean f11 = f01 && (m11 == 5);
-        boolean f21 = f11 && (m21 == 3);
-        boolean f22 = f21;
-
-        g.setColor(f22 ? new Color(67, 160, 71) : new Color(37, 44, 58));
-        g.fill(new RoundRectangle2D.Double(ox - 8, oy - 8, cs * 3 + 16, cs * 3 + 16, 16, 16));
-
-        char[][] tp = {{'S', 'P', '.'}, {'.', 'P', '.'}, {'.', 'P', 'T'}};
-        int[][] mk = {{2, m01, 0}, {0, m11, 0}, {0, m21, 8}};
-        boolean[][] fl = {{true, f01, false}, {false, f11, false}, {false, f21, f22}};
-
-        for (int r = 0; r < 3; r++) {
-            for (int c = 0; c < 3; c++) {
-                int cx = ox + c * cs;
-                int cy = oy + r * cs;
-                g.setColor(new Color(30, 35, 46));
-                g.fill(new RoundRectangle2D.Double(cx + 2, cy + 2, cs - 4, cs - 4, 10, 10));
-                if (tp[r][c] != '.') {
-                    drawMiniPipe(g, tp[r][c], mk[r][c], fl[r][c], cx, cy, cs);
-                }
-            }
-        }
-
-        Point cursor;
-        String caption;
-        if (t < 0.25) {
-            cursor = new Point(ox + cs + cs / 2, oy + cs / 2);
-            caption = "1. Click a pipe to rotate it clockwise (right-click reverse)";
-        } else if (t < 0.50) {
-            cursor = lerpPoint(ox + cs + cs / 2, oy + cs / 2, ox + cs + cs / 2, oy + cs + cs / 2, (t - 0.25) / 0.25);
-            caption = "2. Connect pipes to guide water from the blue source";
-        } else if (t < 0.72) {
-            cursor = lerpPoint(ox + cs + cs / 2, oy + cs + cs / 2, ox + cs + cs / 2, oy + 2 * cs + cs / 2, (t - 0.50) / 0.22);
-            caption = "3. Route the flow to every white target flask";
-        } else {
-            cursor = new Point(ox + cs + cs / 2, oy + 2 * cs + cs / 2);
-            caption = "Solved! All target flasks filled with water.";
-        }
-
-        drawCursor(g, cursor.x, cursor.y, t);
-        drawCaption(g, caption, x + w / 2, y + h - 14);
-    }
-
-    private void drawMiniPipe(Graphics2D g, char type, int mask, boolean filled, int x, int y, int cs) {
-        double w = cs * 0.3;
-        double cx = x + cs / 2.0;
-        double cy = y + cs / 2.0;
-        Color water = new Color(108, 140, 255);
-        Color empty = new Color(74, 79, 95);
-
-        java.awt.geom.Area pipe = new java.awt.geom.Area(new RoundRectangle2D.Double(cx - w / 2, cy - w / 2, w, w, w / 2, w / 2));
-        if ((mask & 1) != 0) pipe.add(new java.awt.geom.Area(new Rectangle2D.Double(cx - w / 2, y, w, cs / 2.0)));
-        if ((mask & 4) != 0) pipe.add(new java.awt.geom.Area(new Rectangle2D.Double(cx - w / 2, cy, w, cs / 2.0)));
-        if ((mask & 8) != 0) pipe.add(new java.awt.geom.Area(new Rectangle2D.Double(x, cy - w / 2, cs / 2.0, w)));
-        if ((mask & 2) != 0) pipe.add(new java.awt.geom.Area(new Rectangle2D.Double(cx, cy - w / 2, cs / 2.0, w)));
-
-        g.setColor(filled ? water : empty);
-        g.fill(pipe);
-        g.setStroke(new BasicStroke(2f));
-        g.setColor(Color.BLACK);
-        g.draw(pipe);
-
-        if (type == 'S' || type == 'T') {
-            double r = cs * 0.34;
-            Ellipse2D flask = new Ellipse2D.Double(cx - r, cy - r, r * 2, r * 2);
-            g.setColor((type == 'S' || filled) ? water : new Color(241, 243, 248));
-            g.fill(flask);
-            g.setColor(Color.BLACK);
-            g.draw(flask);
+        // SMALL RIGHT-CLICK HINT BADGE SO RIGHT-CLICK ROTATION IS CLEAR
+        if (ripple.rightClick) {
+            int badgeAlpha = (int) (220 * (1.0 - p));
+            double lift = 14.0 + 14.0 * eased;
+            g.setFont(new Font("Comic Sans MS", Font.BOLD, 11));
+            FontMetrics fm = g.getFontMetrics();
+            String label = "Right Click";
+            int tw = fm.stringWidth(label);
+            int bx = (int) Math.round(x - tw / 2.0 - 6);
+            int by = (int) Math.round(y - lift - 14);
+            g.setColor(new Color(23, 26, 33, Math.max(0, badgeAlpha)));
+            g.fill(new RoundRectangle2D.Double(bx, by, tw + 12, 18, 8, 8));
+            g.setColor(new Color(255, 214, 102, Math.max(0, badgeAlpha)));
+            g.drawString(label, bx + 6, by + 13);
         }
     }
 
-    private void drawMiniSign(Graphics2D g, char sign, int cx, int cy, int cs, boolean err) {
-        int r = Math.max(8, cs / 6);
-        g.setColor(new Color(23, 26, 33));
-        g.fill(new Ellipse2D.Double(cx - r, cy - r, r * 2, r * 2));
-        g.setColor(err ? new Color(211, 107, 107) : new Color(241, 243, 248));
-        g.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        double d = r * 0.5;
-        if (sign == '=') {
-            g.draw(new Line2D.Double(cx - d, cy - d / 2, cx + d, cy - d / 2));
-            g.draw(new Line2D.Double(cx - d, cy + d / 2, cx + d, cy + d / 2));
-        } else {
-            g.draw(new Line2D.Double(cx - d, cy - d, cx + d, cy + d));
-            g.draw(new Line2D.Double(cx - d, cy + d, cx + d, cy - d));
-        }
-    }
+    private void drawCursor(Graphics2D g0, double x, double y) {
+        Graphics2D g = (Graphics2D) g0.create();
+        g.translate(x, y);
 
-    private void drawCursor(Graphics2D g, int cx, int cy, double t) {
-        double pulse = Math.abs(Math.sin(t * Math.PI * 6));
-        g.setColor(new Color(255, 214, 102, (int) (80 + 100 * pulse)));
-        g.setStroke(new BasicStroke(2.5f));
-        double r = 10 + 6 * pulse;
-        g.draw(new Ellipse2D.Double(cx - r, cy - r, r * 2, r * 2));
+        if (cursorPressed) {
+            // CONTACT DOT UNDER POINTER TIP WHILE PRESSED
+            g.setColor(pressedButton == MouseEvent.BUTTON3
+                    ? new Color(255, 214, 102, 170)
+                    : new Color(108, 140, 255, 170));
+            g.fill(new Ellipse2D.Double(-5.5, -5.5, 11, 11));
+            g.translate(1.2, 1.5);
+            g.scale(0.90, 0.90);
+        }
 
         Path2D arrow = new Path2D.Double();
-        arrow.moveTo(cx, cy);
-        arrow.lineTo(cx, cy + 16);
-        arrow.lineTo(cx + 5, cy + 12);
-        arrow.lineTo(cx + 10, cy + 18);
-        arrow.lineTo(cx + 12, cy + 17);
-        arrow.lineTo(cx + 7, cy + 11);
-        arrow.lineTo(cx + 13, cy + 11);
+        arrow.moveTo(0, 0);
+        arrow.lineTo(0, 19);
+        arrow.lineTo(5.2, 14.5);
+        arrow.lineTo(9.2, 22);
+        arrow.lineTo(12.2, 20.5);
+        arrow.lineTo(8.2, 13.2);
+        arrow.lineTo(14.5, 13.2);
         arrow.closePath();
 
+        // SOFT DROP SHADOW
+        Graphics2D shadow = (Graphics2D) g.create();
+        shadow.translate(2.0, 3.0);
+        shadow.setColor(new Color(0, 0, 0, 95));
+        shadow.fill(arrow);
+        shadow.dispose();
+
+        // POINTER BODY
         g.setColor(new Color(241, 243, 248));
         g.fill(arrow);
-        g.setStroke(new BasicStroke(1.5f));
-        g.setColor(Color.BLACK);
+        g.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.setColor(new Color(13, 14, 17));
         g.draw(arrow);
+
+        g.dispose();
     }
 
-    private void drawCaption(Graphics2D g, String text, int centerX, int baselineY) {
-        g.setFont(new Font("Comic Sans MS", Font.BOLD, 15));
-        g.setColor(new Color(241, 243, 248));
-        FontMetrics fm = g.getFontMetrics();
-        g.drawString(text, centerX - fm.stringWidth(text) / 2, baselineY);
+    private enum StepType {
+        WAIT, MOVE, CLICK, DRAG
     }
 
-    private Point lerpPoint(int x1, int y1, int x2, int y2, double ratio) {
-        double k = Math.max(0.0, Math.min(1.0, ratio));
-        return new Point((int) (x1 + (x2 - x1) * k), (int) (y1 + (y2 - y1) * k));
+    private static class Step {
+        final StepType type;
+        final Supplier<Point> target;
+        final int durationMs;
+        final int holdMs;
+        final int moveMs;
+        final int releaseDelayMs;
+        final int button;
+        final double curveSign;
+        final int offsetX;
+        final int offsetY;
+
+        private Step(StepType type, Supplier<Point> target, int durationMs, int holdMs, int moveMs,
+                     int releaseDelayMs, int button, double curveSign, int offsetX, int offsetY) {
+            this.type = type;
+            this.target = target;
+            this.durationMs = durationMs;
+            this.holdMs = holdMs;
+            this.moveMs = moveMs;
+            this.releaseDelayMs = releaseDelayMs;
+            this.button = button;
+            this.curveSign = curveSign;
+            this.offsetX = offsetX;
+            this.offsetY = offsetY;
+        }
+
+        static Step waitStep(int ms) {
+            return new Step(StepType.WAIT, null, ms, 0, 0, 0, 0, 0, 0, 0);
+        }
+
+        static Step move(Supplier<Point> target, int ms, double curveSign, int offsetX, int offsetY) {
+            return new Step(StepType.MOVE, target, ms, 0, ms, 0, 0, curveSign, offsetX, offsetY);
+        }
+
+        static Step click(int button, int holdMs, int afterWaitMs) {
+            return new Step(StepType.CLICK, null, holdMs + afterWaitMs, holdMs, 0, 0, button, 0, 0, 0);
+        }
+
+        static Step drag(Supplier<Point> toTarget, int moveMs, double curveSign,
+                         int holdBeforeMs, int holdEndMs, int afterWaitMs) {
+            int total = holdBeforeMs + moveMs + holdEndMs + afterWaitMs;
+            return new Step(StepType.DRAG, toTarget, total, holdBeforeMs, moveMs, holdEndMs,
+                    MouseEvent.BUTTON1, curveSign, 0, 0);
+        }
+    }
+
+    private static class ClickRipple {
+        static final int LIFETIME_MS = 560;
+        final double x;
+        final double y;
+        final boolean rightClick;
+        int ageMs;
+
+        ClickRipple(double x, double y, boolean rightClick) {
+            this.x = x;
+            this.y = y;
+            this.rightClick = rightClick;
+        }
     }
 }

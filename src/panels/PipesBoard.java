@@ -1,5 +1,6 @@
 package panels;
 
+import components.AudioManager;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
@@ -34,6 +35,10 @@ public class PipesBoard extends BoardPanel {
     private int hintCol = -1;
 
     public PipesBoard(String[] map, Runnable onSolved) {
+        this(map, null, onSolved);
+    }
+
+    PipesBoard(String[] map, int[][] fixedStartMasks, Runnable onSolved) {
         super(onSolved);
         rows = map.length;
         cols = map[0].trim().split(" ").length;
@@ -55,11 +60,18 @@ public class PipesBoard extends BoardPanel {
             }
         }
         onSolutionPath = computeFlow(solvedMasks);
-        init();
+        init(fixedStartMasks);
     }
 
-    private void init() {
-        scramble();
+    private void init(int[][] fixedStartMasks) {
+        if (fixedStartMasks != null) {
+            for (int r = 0; r < rows; r++) {
+                masks[r] = fixedStartMasks[r].clone();
+            }
+            updateWater();
+        } else {
+            scramble();
+        }
         for (int r = 0; r < rows; r++) {
             initialMasks[r] = masks[r].clone();
         }
@@ -88,6 +100,7 @@ public class PipesBoard extends BoardPanel {
                 }
                 hintRow = -1;
                 hintCol = -1;
+                if (isShowing()) AudioManager.playClick();
                 updateWater();
                 checkSolved();
             }
@@ -252,6 +265,11 @@ public class PipesBoard extends BoardPanel {
 
     private int originY() {
         return (getHeight() - cellSize() * rows) / 2;
+    }
+
+    Point cellCenter(int row, int col) {
+        int cs = cellSize();
+        return new Point(originX() + col * cs + cs / 2, originY() + row * cs + cs / 2);
     }
 
     @Override

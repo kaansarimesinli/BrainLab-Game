@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Brain Lab</title>
+    <script src="https://cjrtnc.leaningtech.com/5.1/loader.js"></script>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: #0f1117;
+        color: #e2e6f0;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 16px;
+      }
+      #status {
+        font-size: 15px;
+        color: #9aa4bf;
+      }
+      #display-wrapper {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      footer {
+        font-size: 13px;
+        color: #8b95b0;
+      }
+      footer a {
+        color: #8ab4f8;
+        text-decoration: none;
+      }
+      footer a:hover {
+        text-decoration: underline;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="status">Brain Lab yükleniyor (ilk açılış birkaç saniye sürebilir)...</div>
+    <div id="display-wrapper"></div>
+
+    <footer>
+      Built with <a href="https://cheerpj.com" target="_blank" rel="noopener noreferrer">CheerpJ</a>
+    </footer>
+
+    <script type="module">
+      const statusEl = document.getElementById("status");
+      const wrapperEl = document.getElementById("display-wrapper");
+
+      const observer = new MutationObserver(() => {
+        if (wrapperEl.querySelector("canvas")) {
+          statusEl.style.display = "none";
+          observer.disconnect();
+        }
+      });
+      observer.observe(wrapperEl, { childList: true, subtree: true });
+
+      try {
+        await cheerpjInit({ version: 25 });
+        const display = cheerpjCreateDisplay(800, 800, wrapperEl);
+        statusEl.textContent = "Oyun başlatılıyor...";
+        const exitCode = await cheerpjRunJar("/app/BrainLab-Game.jar");
+        statusEl.textContent = exitCode === 0 ? "" : `Oyun kapandı (kod: ${exitCode})`;
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = "Oyun yüklenirken bir hata oluştu. Konsolu kontrol edin.";
+      }
+    </script>
+  </body>
+</html>

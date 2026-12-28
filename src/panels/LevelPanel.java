@@ -13,10 +13,10 @@ public class LevelPanel extends JPanel{
 
     private final Navigator nav;
     private int collectedStars;
-    private final ImageIcon ZERO_STAR = new ImageIcon("src/resources/icons/0_starImage.png");
-    private final ImageIcon ONE_STAR = new ImageIcon("src/resources/icons/1_starImage.png");
-    private final ImageIcon TWO_STAR = new ImageIcon("src/resources/icons/2_starImage.png");
-    private final ImageIcon THREE_STAR = new ImageIcon("src/resources/icons/3_starImage.png");
+    private final ImageIcon ZERO_STAR = components.Resources.icon("src/resources/icons/0_starImage.png");
+    private final ImageIcon ONE_STAR = components.Resources.icon("src/resources/icons/1_starImage.png");
+    private final ImageIcon TWO_STAR = components.Resources.icon("src/resources/icons/2_starImage.png");
+    private final ImageIcon THREE_STAR = components.Resources.icon("src/resources/icons/3_starImage.png");
     private final ArrayList<Button> levelButtons = new ArrayList<>(10);
     private final ArrayList<Level> levels = new ArrayList<>(10);
     private JLabel collectedStarsLabel;
@@ -40,7 +40,7 @@ public class LevelPanel extends JPanel{
         Button backButton = new Button();
         backButton.setPreferredSize(new Dimension(70, 70));
         backButton.setBg(new Color(108, 140, 255));
-        ImageIcon backIcon = new ImageIcon("src/resources/icons/backButtonImage.png");
+        ImageIcon backIcon = components.Resources.icon("src/resources/icons/backButtonImage.png");
         Image scaledBackIcon = backIcon.getImage().getScaledInstance(60, 60, Image.SCALE_SMOOTH);
         backButton.setIcon(new ImageIcon(scaledBackIcon));
         backButton.addActionListener(e -> {

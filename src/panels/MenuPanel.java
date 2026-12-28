@@ -53,7 +53,7 @@ public class MenuPanel extends JPanel {
         bottomPanel.setOpaque(false);
         bottomPanel.setPreferredSize(new Dimension(800, 75));
 
-        ImageIcon settingsImage = new ImageIcon("src/resources/icons/settingsImage.png");
+        ImageIcon settingsImage = components.Resources.icon("src/resources/icons/settingsImage.png");
         Image settingsIcon = settingsImage.getImage().getScaledInstance(65, 65, Image.SCALE_SMOOTH);
 
         components.Button settingsButton = new components.Button(); // SETTINGS BUTTON
@@ -76,7 +76,7 @@ public class MenuPanel extends JPanel {
         button.setBg(new Color(37, 44, 58));
         button.setVerticalTextPosition(SwingConstants.BOTTOM);
         button.setHorizontalTextPosition(SwingConstants.CENTER);
-        ImageIcon icon = new ImageIcon(fileName);
+        ImageIcon icon = components.Resources.icon(fileName);
         Image scaledIcon = icon.getImage().getScaledInstance(200, 200, Image.SCALE_SMOOTH);
         button.setIcon(new ImageIcon(scaledIcon));
     }

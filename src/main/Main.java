@@ -1,5 +1,7 @@
 import main.MainFrame;
 
+import javax.swing.SwingUtilities;
+
 void main() {
-    MainFrame frame = new MainFrame();
+    SwingUtilities.invokeLater(MainFrame::new);
 }

@@ -1,5 +1,6 @@
 package panels;
 
+import components.AudioManager;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
@@ -96,6 +97,7 @@ public class MamboBoard extends BoardPanel {
                 }
                 hintRow = -1;
                 hintCol = -1;
+                if (isShowing()) AudioManager.playClick();
                 updateErrors();
                 checkSolved();
             }
@@ -245,6 +247,11 @@ public class MamboBoard extends BoardPanel {
 
     private int originY() {
         return (getHeight() - cellSize() * size) / 2;
+    }
+
+    Point cellCenter(int row, int col) {
+        int cs = cellSize();
+        return new Point(originX() + col * cs + cs / 2, originY() + row * cs + cs / 2);
     }
 
     @Override

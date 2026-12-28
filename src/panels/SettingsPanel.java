@@ -29,7 +29,7 @@ public class SettingsPanel extends JPanel{
         Button backButton = new Button();
         backButton.setPreferredSize(new Dimension(70, 70));
         backButton.setBg(new Color(108, 140, 255));
-        ImageIcon backIcon = new ImageIcon("src/resources/icons/backButtonImage.png");
+        ImageIcon backIcon = components.Resources.icon("src/resources/icons/backButtonImage.png");
         Image scaledBackIcon = backIcon.getImage().getScaledInstance(60, 60, Image.SCALE_SMOOTH);
         backButton.setIcon(new ImageIcon(scaledBackIcon));
         backButton.addActionListener(e -> {

@@ -38,6 +38,9 @@ public class Button extends JButton {
         addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
+                if (isEnabled() && SwingUtilities.isLeftMouseButton(e)) {
+                    AudioManager.playClick();
+                }
                 repaint();
             }
 

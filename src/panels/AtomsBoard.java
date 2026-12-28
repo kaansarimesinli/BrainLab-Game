@@ -1,5 +1,6 @@
 package panels;
 
+import components.AudioManager;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
@@ -123,8 +124,10 @@ public class AtomsBoard extends BoardPanel {
                     // CLICK ONE ATOM, THEN ANOTHER
                     if (selected == -1) {
                         selected = pressed;
+                        if (isShowing()) AudioManager.playClick();
                     } else if (selected == pressed) {
                         selected = -1;
+                        if (isShowing()) AudioManager.playClick();
                     } else {
                         connect(selected, pressed);
                         selected = -1;
@@ -241,6 +244,7 @@ public class AtomsBoard extends BoardPanel {
         history.push(bonds.clone());
         bonds[e] = value;
         hintEdge = -1;
+        if (isShowing()) AudioManager.playClick();
         checkSolved();
     }
 
@@ -336,6 +340,10 @@ public class AtomsBoard extends BoardPanel {
         int cs = cellSize();
         Point p = atoms.get(atom);
         return new Point(originX() + p.x * cs + cs / 2, originY() + p.y * cs + cs / 2);
+    }
+
+    Point atomCenter(int atom) {
+        return center(atom);
     }
 
     private int atomAt(Point point) {
